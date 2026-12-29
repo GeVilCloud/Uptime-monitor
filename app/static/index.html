@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Uptime Monitor</title>
+<link rel="stylesheet" href="/static/style.css">
+<script src="/static/app.js" defer></script>
+</head>
+<body>
+<div class="top">
+  <h1>Uptime Monitor</h1>
+  <label>Time range
+    <select id="range">
+      <option value="1h" selected>Last hour</option>
+      <option value="24h">Last 24 hours</option>
+      <option value="7d">Last 7 days</option>
+      <option value="30d">Last 30 days</option>
+    </select>
+  </label>
+</div>
+<div id="message" role="alert"></div>
+
+<div class="tiles" id="tiles"></div>
+
+<h2>Websites</h2>
+<div class="cards" id="cards"></div>
+<p id="empty" hidden>No websites yet. Add one below.</p>
+
+<form id="form" class="panel">
+  <label>Name <input name="name" required maxlength="100" placeholder="My site"></label>
+  <label class="wide">URL <input name="url" type="url" required placeholder="https://example.com"></label>
+  <label>Check every (seconds) <input name="interval" type="number" min="10" max="86400" value="30" required></label>
+  <button>Add website</button>
+  <span class="muted note">Only you see the websites you add. They are linked to this browser by a cookie.</span>
+</form>
+
+<h2>Report</h2>
+<div class="charts">
+  <section class="panel full">
+    <h3>Response time in ms, all websites</h3>
+    <div class="legend">
+      <span><span class="key" style="background:var(--blue)"></span>Median</span>
+      <span><span class="key" style="background:var(--orange)"></span>95th percentile (95% were faster)</span>
+    </div>
+    <div class="chart" id="speed-chart"></div>
+  </section>
+  <section class="panel">
+    <h3>Median response time by website</h3>
+    <div class="chart" id="site-chart"></div>
+  </section>
+  <section class="panel">
+    <h3>Failed checks</h3>
+    <div class="chart" id="failed-chart"></div>
+  </section>
+  <section class="panel full">
+    <h3>Details by website</h3>
+    <div class="table" id="site-table"></div>
+    <details>
+      <summary>Show numbers over time</summary>
+      <div class="table" id="time-table"></div>
+    </details>
+  </section>
+</div>
+<p class="muted">Response times count successful checks only.</p>
+
+<div id="tooltip" hidden></div>
+</body>
+</html>

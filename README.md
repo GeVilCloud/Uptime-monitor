@@ -1,3 +1,124 @@
 # Uptime-monitor
 
-123
+A small website uptime monitor. Add a URL, and the app visits it on a schedule
+and shows whether it is up, how fast it answers, and reports with graphs.
+
+The main websites (Google, YouTube, Instagram, TikTok, Facebook, Discord, Steam and
+more) are always there and cannot be deleted in the app. To change them, edit
+`DEFAULT_SITES` in `app/database.py` and restart. A main website removed from that
+list is hidden and no longer checked.
+
+Websites you add are visible only to you, and only you can delete them.
+
+**Stack:** Python, FastAPI, SQLite, httpx, NumPy, and a plain HTML/CSS/JavaScript page.
+
+## Run locally
+
+Requires Python 3.11 or newer. On Windows (PowerShell):
+
+```powershell
+python -m venv .venv
+.venv\Scripts\python -m pip install -r requirements-dev.txt
+.venv\Scripts\python -m uvicorn app.main:app --reload
+```
+
+On macOS/Linux use `.venv/bin/python` instead of `.venv\Scripts\python`.
+
+- App: http://localhost:8000
+- Interactive API docs: http://localhost:8000/docs
+
+Run the tests with `.venv\Scripts\python -m pytest`.
+
+## Run with Docker
+
+```
+docker build -t uptime-monitor .
+docker run -d --name uptime-monitor -p 127.0.0.1:8000:8000 -v uptime-data:/data uptime-monitor
+```
+
+`-v uptime-data:/data` keeps the database when the container is replaced.
+
+Inside a container, `localhost` means the container itself. To monitor something
+running on your own computer with Docker Desktop, use `http://host.docker.internal:PORT`.
+
+## How it works
+
+```
+Browser ──HTTP──> main.py (API) ──> database.py ──> SQLite file
+                                        ▲
+Websites <──GET── checker.py (worker) ──┘
+```
+
+| File | Job |
+| --- | --- |
+| `app/main.py` | API endpoints, input validation, starts the worker |
+| `app/checker.py` | Background loop that visits the websites |
+| `app/database.py` | Tables and all SQL queries |
+| `app/reports.py` | Calculates the report numbers with NumPy |
+| `app/static/` | The frontend: page, styles, and `app.js`, which draws the graphs |
+| `tests/test_app.py` | Automated tests |
+
+1. When the server starts, it creates the tables and starts the worker.
+2. Every second the worker asks the database which monitors are due. By default
+   each website is checked every 30 seconds.
+3. It sends a GET request to each one, several at a time, and saves the result.
+4. The frontend reads those results through the API and updates every 30 seconds.
+
+A site is **up** if it answers with a status code below 400 (after redirects)
+within 10 seconds. Otherwise it is **down**. Uptime is the percentage of
+successful checks. Results older than 30 days are deleted.
+
+"Up" means the website answered this computer. Big sites can show an error page
+with a normal status code, or block automated requests, so this is not an official
+status page.
+
+### Private websites (cookie)
+
+There are no accounts. When a browser adds its first website, the server gives it a
+random ID in a cookie named `visitor_id` and saves that ID with the website. The API
+then returns only the main websites and the ones with a matching ID, and the reports
+use the same rule.
+
+- Another browser, another device or a private window is a different visitor.
+- Deleting the cookie means losing access to the websites you added.
+- The cookie lasts one year and is renewed whenever you open the page.
+- Browsers treat `localhost` and `127.0.0.1` as different sites with separate
+  cookies, so always use the same address.
+
+### Reports
+
+NumPy calculates the numbers and the browser draws them as SVG graphs. You can
+choose the last hour, 24 hours, 7 days or 30 days. Response times count successful
+checks only.
+
+- **Median:** half of the answers were faster than this. One very slow answer
+  hardly changes it, unlike the average.
+- **95th percentile:** 95% of the answers were faster. It shows the slow moments.
+
+## API
+
+| Method | Path | Description |
+| --- | --- | --- |
+| GET | `/api/monitors` | List the monitors you can see, with current status |
+| POST | `/api/monitors` | Create a monitor |
+| DELETE | `/api/monitors/{id}` | Delete a monitor and its history (403 for main websites) |
+| GET | `/api/monitors/{id}/checks?limit=50` | Latest checks, newest first |
+| GET | `/api/report?range=24h` | Statistics and graph data; range is `1h`, `24h`, `7d` or `30d` |
+| GET | `/api/health` | Is this app itself running? |
+
+Body for creating a monitor (`interval_seconds` is optional, 10 to 86400, default 30):
+
+```json
+{"name": "Example", "url": "https://example.com", "interval_seconds": 30}
+```
+
+## Settings
+
+`DB_PATH` environment variable: location of the database file (default `data/uptime.db`).
+
+## Security
+
+The visitor cookie is not a login: anyone who copies it gets the same access. Whoever
+can read the database file sees every website. The server also requests any URL a user enters, including
+addresses on your private network. Keep it on your own machine, as the commands
+above do, and add authentication and HTTPS before exposing it to the internet.
