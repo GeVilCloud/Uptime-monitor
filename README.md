@@ -1,3 +1,4 @@
+[README.md](https://github.com/user-attachments/files/36988536/README.md)
 # Uptime-monitor
 
 A small website uptime monitor. Add a URL, and the app visits it on a schedule
@@ -128,9 +129,36 @@ domain zone, such as `.com` or `.de`, so `localhost` and IP addresses are refuse
 
 `DB_PATH` environment variable: location of the database file (default `data/uptime.db`).
 
+## Potential issues
+
+### False positives: a website is shown as down, but it works
+
+Some websites marked **down** may actually be online. In monitoring this is called a
+**false positive**: a false alarm. It can happen when:
+
+- **The website blocks automated requests.** It opens in a browser but refuses the
+  checker. For the main websites most 4xx codes already count as up, but a block with
+  a 5xx code, or no answer at all, still counts as down. For websites you add, any
+  code of 400 or higher counts as down.
+- **The website is slow.** An answer that takes more than 10 seconds counts as down.
+- **The problem is on our side.** All checks come from one computer, so its internet
+  connection, DNS, VPN or firewall can make working websites look down. If many
+  websites go down at the same moment, check your own connection first.
+- **The website is unavailable only from your region.**
+
+If a website is shown as down, open it in a browser or look at its official status page
+before trusting the result.
+
 ## Security
 
 The visitor cookie is not a login: anyone who copies it gets the same access. Whoever
 can read the database file sees every website. The server also requests any URL a user enters, including
 addresses on your private network. Keep it on your own machine, as the commands
 above do, and add authentication and HTTPS before exposing it to the internet.
+
+## Contributors
+
+| Name | GitHub | Part |
+| --- | --- | --- |
+| Georgy Vilisov | [GeVilCloud](https://github.com/GeVilCloud) | Frontend |
+| Daniil Streltsov | [DaniilStreltsov](https://github.com/DaniilStreltsov) | Backend |
