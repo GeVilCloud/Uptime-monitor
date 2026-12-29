@@ -7,6 +7,7 @@ website does not delay the others.
 
 import asyncio
 import logging
+import math
 import time
 
 import httpx
@@ -17,12 +18,23 @@ log = logging.getLogger("uvicorn.error")
 
 TIMEOUT_SECONDS = 10
 MAX_PARALLEL_CHECKS = 20
-KEEP_CHECKS_DAYS = 30
+KEEP_CHECKS_DAYS = 8  # the longest report covers 7 days
 CLEANUP_EVERY_SECONDS = 60 * 60
 
 
-async def check_url(client: httpx.AsyncClient, url: str) -> dict:
-    """Visit a URL once. "Up" means it answered with a status code below 400."""
+def is_blocked(status_code: int) -> bool:
+    """Did the website answer, but refuse to serve an automated program?
+
+    Codes from 400 to 499 mean "I do not accept this request". Websites use many of
+    them against bots (401, 403, 406, 418, 429...) and switch between them. 404 and
+    410 are different: they mean the page does not exist.
+    """
+    return 400 <= status_code < 500 and status_code not in (404, 410)
+
+
+async def check_url(client: httpx.AsyncClient, url: str, allow_blocked=False) -> dict:
+    """Visit a URL once. "Up" means it answered with a status code below 400,
+    or, with allow_blocked, that it answered but refuses automated programs."""
     result = {
         "checked_at": time.time(),
         "is_up": False,
@@ -37,7 +49,9 @@ async def check_url(client: httpx.AsyncClient, url: str) -> dict:
             async with client.stream("GET", url) as response:
                 result["status_code"] = response.status_code
                 result["response_ms"] = round((time.perf_counter() - start) * 1000)
-                result["is_up"] = response.status_code < 400
+                result["is_up"] = response.status_code < 400 or (
+                    allow_blocked and is_blocked(response.status_code)
+                )
                 if not result["is_up"]:
                     result["error"] = f"HTTP {response.status_code}"
     except (TimeoutError, httpx.TimeoutException):
@@ -55,7 +69,7 @@ async def run_forever() -> None:
     async def check_and_save(monitor: dict) -> None:
         try:
             async with slots:
-                result = await check_url(client, monitor["url"])
+                result = await check_url(client, monitor["url"], monitor["is_main"])
             # sqlite3 is blocking, so it runs in a thread to keep the server responsive.
             await asyncio.to_thread(database.add_check, monitor["id"], result)
         except Exception:
@@ -71,11 +85,17 @@ async def run_forever() -> None:
         try:
             while True:
                 try:
-                    for monitor in await asyncio.to_thread(database.list_due_monitors):
-                        if monitor["id"] not in in_progress:
-                            in_progress[monitor["id"]] = asyncio.create_task(
-                                check_and_save(monitor)
-                            )
+                    due = [
+                        monitor
+                        for monitor in await asyncio.to_thread(database.list_due_monitors)
+                        if monitor["id"] not in in_progress
+                    ]
+                    # Start only a few per second. Checking everything at the same
+                    # moment would make the measured response times too high.
+                    for monitor in due[: max(5, math.ceil(len(due) / 10))]:
+                        in_progress[monitor["id"]] = asyncio.create_task(
+                            check_and_save(monitor)
+                        )
                     if time.time() >= next_cleanup:
                         await asyncio.to_thread(
                             database.delete_old_checks, KEEP_CHECKS_DAYS

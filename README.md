@@ -3,9 +3,9 @@
 A small website uptime monitor. Add a URL, and the app visits it on a schedule
 and shows whether it is up, how fast it answers, and reports with graphs.
 
-The main websites (Google, YouTube, Instagram, TikTok, Facebook, Discord, Steam and
-more) are always there and cannot be deleted in the app. To change them, edit
-`DEFAULT_SITES` in `app/database.py` and restart. A main website removed from that
+100 main websites (Google, YouTube, Instagram, TikTok, Discord, Steam and more) are
+always there and cannot be deleted in the app. To change them, edit `app/sites.py`
+and restart. A main website removed from that
 list is hidden and no longer checked.
 
 Websites you add are visible only to you, and only you can delete them.
@@ -55,7 +55,9 @@ Websites <──GET── checker.py (worker) ──┘
 | `app/checker.py` | Background loop that visits the websites |
 | `app/database.py` | Tables and all SQL queries |
 | `app/reports.py` | Calculates the report numbers with NumPy |
-| `app/static/` | The frontend: page, styles, and `app.js`, which draws the graphs |
+| `app/sites.py` | The list of main websites |
+| `app/static/icons/` | Website icons, named after the address (`ebay.com.png`) |
+| `app/static/` | The frontend: `index.html` (page and styles) and `app.js` (loads data, draws graphs) |
 | `tests/test_app.py` | Automated tests |
 
 1. When the server starts, it creates the tables and starts the worker.
@@ -66,7 +68,12 @@ Websites <──GET── checker.py (worker) ──┘
 
 A site is **up** if it answers with a status code below 400 (after redirects)
 within 10 seconds. Otherwise it is **down**. Uptime is the percentage of
-successful checks. Results older than 30 days are deleted.
+successful checks. Results older than 8 days are deleted.
+
+Many big websites refuse automated programs with a code such as 401, 403, 418 or 429.
+For the main websites every code from 400 to 499, except 404 and 410 (page not found),
+counts as up, because the website did answer. Click a website to see if it does this.
+For websites you add, these codes count as down. The page shows **Slow** if the last answer took 750 ms or more.
 
 "Up" means the website answered this computer. Big sites can show an error page
 with a normal status code, or block automated requests, so this is not an official
@@ -85,10 +92,12 @@ use the same rule.
 - Browsers treat `localhost` and `127.0.0.1` as different sites with separate
   cookies, so always use the same address.
 
+Starred websites are saved in the browser's local storage, not on the server.
+
 ### Reports
 
 NumPy calculates the numbers and the browser draws them as SVG graphs. You can
-choose the last hour, 24 hours, 7 days or 30 days. Response times count successful
+choose the last 15 minutes, hour, 24 hours or 7 days. Response times count successful
 checks only.
 
 - **Median:** half of the answers were faster than this. One very slow answer
@@ -103,7 +112,7 @@ checks only.
 | POST | `/api/monitors` | Create a monitor |
 | DELETE | `/api/monitors/{id}` | Delete a monitor and its history (403 for main websites) |
 | GET | `/api/monitors/{id}/checks?limit=50` | Latest checks, newest first |
-| GET | `/api/report?range=24h` | Statistics and graph data; range is `1h`, `24h`, `7d` or `30d` |
+| GET | `/api/report?range=1h` | Statistics and graph data; range is `15m`, `1h`, `24h` or `7d` |
 | GET | `/api/health` | Is this app itself running? |
 
 Body for creating a monitor (`interval_seconds` is optional, 10 to 86400, default 30):
@@ -111,6 +120,9 @@ Body for creating a monitor (`interval_seconds` is optional, 10 to 86400, defaul
 ```json
 {"name": "Example", "url": "https://example.com", "interval_seconds": 30}
 ```
+
+`https://` is added if the URL has no `http://` or `https://`. The address needs a
+domain zone, such as `.com` or `.de`, so `localhost` and IP addresses are refused.
 
 ## Settings
 

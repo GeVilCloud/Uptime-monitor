@@ -5,6 +5,7 @@ Interactive API docs are generated automatically at /docs
 """
 
 import asyncio
+import re
 import secrets
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
@@ -13,7 +14,15 @@ from typing import Annotated, Literal
 from fastapi import Cookie, FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field, HttpUrl, StringConstraints
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    BeforeValidator,
+    Field,
+    HttpUrl,
+    StringConstraints,
+)
+from pydantic_core import PydanticCustomError
 
 from . import checker, database, reports
 
@@ -58,6 +67,42 @@ def set_visitor_cookie(request: Request, response: Response, visitor_id: str) ->
     )
 
 
+# --- Checking the URL of a new monitor ---
+
+# One or more names followed by a zone: "railway.com", "shop.example.co.uk".
+# "xn--..." is how zones with other alphabets, such as .рф, are written internally.
+DOMAIN = re.compile(
+    r"([a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?\.)+([a-z]{2,63}|xn--[a-z0-9-]{2,59})"
+)
+
+
+def add_https(value: object) -> object:
+    """Let people type "railway.com" instead of "https://railway.com"."""
+    if isinstance(value, str):
+        value = value.strip()
+        if value and "://" not in value:
+            value = "https://" + value
+    return value
+
+
+def has_domain_zone(host: str) -> bool:
+    return DOMAIN.fullmatch(host) is not None
+
+
+def require_domain_zone(url: HttpUrl) -> HttpUrl:
+    if not has_domain_zone(url.host or ""):
+        raise PydanticCustomError(
+            "domain_zone", "Enter a full website address with a domain zone, such as railway.com"
+        )
+    return url
+
+
+# Order: add https:// if needed, check that it is a URL, check the domain zone.
+WebsiteUrl = Annotated[
+    HttpUrl, BeforeValidator(add_https), AfterValidator(require_domain_zone)
+]
+
+
 class MonitorIn(BaseModel):
     """What a client must send to create a monitor.
 
@@ -68,7 +113,7 @@ class MonitorIn(BaseModel):
     name: Annotated[
         str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)
     ]
-    url: HttpUrl  # only http:// and https:// are accepted
+    url: WebsiteUrl  # only http:// and https:// are accepted
     interval_seconds: int = Field(default=database.DEFAULT_INTERVAL, ge=10, le=86400)
 
 
@@ -123,8 +168,8 @@ def get_checks(
 @app.get("/api/report")
 def get_report(
     range_name: Annotated[
-        Literal["1h", "24h", "7d", "30d"], Query(alias="range")
-    ] = "24h",
+        Literal["15m", "1h", "24h", "7d"], Query(alias="range")
+    ] = "1h",
     visitor_id: VisitorId = None,
 ) -> dict:
     """Statistics and graph data for the visitor's page, calculated with NumPy."""
@@ -145,5 +190,5 @@ def index(request: Request, visitor_id: VisitorId = None) -> FileResponse:
     return response
 
 
-# Serves style.css and app.js
+# Serves app.js
 app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")

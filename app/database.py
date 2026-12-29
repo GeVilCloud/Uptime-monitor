@@ -8,33 +8,23 @@ Two tables:
   checks   - the result of every check (many checks belong to one monitor)
 """
 
+import json
 import os
 import sqlite3
 import time
 from contextlib import contextmanager
 from pathlib import Path
 
+import numpy as np
+
+from .sites import DEFAULT_SITES
+
 DB_PATH = Path(os.getenv("DB_PATH", "data/uptime.db"))
 
 DAY = 24 * 60 * 60
+# Column names and types of the table returned by checks_since()
+CHECK_ROW = [("monitor_id", "i8"), ("checked_at", "f8"), ("is_up", "?"), ("response_ms", "f8")]
 DEFAULT_INTERVAL = 30  # seconds between two checks of a website
-
-# The main websites, shown to all users in this order. They cannot be deleted in
-# the app, and any that are missing are added again when the server starts.
-DEFAULT_SITES = [
-    ("Google", "https://www.google.com/"),
-    ("YouTube", "https://www.youtube.com/"),
-    ("Instagram", "https://www.instagram.com/"),
-    ("TikTok", "https://www.tiktok.com/"),
-    ("Facebook", "https://www.facebook.com/"),
-    ("Discord", "https://discord.com/"),
-    ("Steam", "https://store.steampowered.com/"),
-    ("X", "https://x.com/"),
-    ("Reddit", "https://www.reddit.com/"),
-    ("Twitch", "https://www.twitch.tv/"),
-    ("Netflix", "https://www.netflix.com/"),
-    ("GitHub", "https://github.com/"),
-]
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS monitors (
@@ -96,13 +86,20 @@ def init_db() -> None:
             conn.execute("ALTER TABLE monitors ADD COLUMN owner_id TEXT")
         # user_version is a free number SQLite keeps in the file. We use it to
         # remember which one-time changes were already made to this database.
-        if conn.execute("PRAGMA user_version").fetchone()[0] == 1:
-            # The default used to be 60 seconds.
+        version = conn.execute("PRAGMA user_version").fetchone()[0]
+        if version == 1:  # the default used to be 60 seconds
             conn.execute(
                 "UPDATE monitors SET interval_seconds = ? WHERE interval_seconds = 60",
                 (DEFAULT_INTERVAL,),
             )
-        conn.execute("PRAGMA user_version = 2")
+        if version in (1, 2):
+            # Code 418 (eBay blocking bots) used to be saved as "down" by mistake.
+            conn.execute(
+                "UPDATE checks SET is_up = 1, error = NULL WHERE status_code = 418"
+                " AND monitor_id IN"
+                " (SELECT id FROM monitors WHERE main_position IS NOT NULL)"
+            )
+        conn.execute("PRAGMA user_version = 3")
         sync_main_sites(conn)
 
 
@@ -161,14 +158,12 @@ def get_monitor(monitor_id: int, owner_id: str | None) -> dict | None:
 
 
 def list_monitors(owner_id: str | None) -> list[dict]:
-    """The monitors a visitor may see, with their latest check and uptime over the last 24 hours."""
+    """The monitors a visitor may see, with their latest check."""
     with connect() as conn:
         rows = conn.execute(
             f"""
             SELECT m.*,
-                   c.checked_at, c.is_up, c.status_code, c.response_ms, c.error,
-                   (SELECT ROUND(AVG(is_up) * 100, 2) FROM checks
-                     WHERE monitor_id = m.id AND checked_at >= ?) AS uptime_24h
+                   c.checked_at, c.is_up, c.status_code, c.response_ms, c.error
               FROM monitors m
               LEFT JOIN checks c ON c.id = (
                    SELECT id FROM checks WHERE monitor_id = m.id
@@ -176,7 +171,7 @@ def list_monitors(owner_id: str | None) -> list[dict]:
              WHERE {VISIBLE}
              ORDER BY m.main_position IS NULL, m.main_position, m.id
             """,
-            (time.time() - DAY, owner_id),
+            (owner_id,),
         ).fetchall()
 
     monitors = []
@@ -195,7 +190,8 @@ def list_due_monitors() -> list[dict]:
     with connect() as conn:
         rows = conn.execute(
             """
-            SELECT m.id, m.url FROM monitors m
+            SELECT m.id, m.url, m.main_position IS NOT NULL AS is_main
+              FROM monitors m
              WHERE (m.main_position IS NOT NULL OR m.owner_id IS NOT NULL)
                AND COALESCE((SELECT MAX(checked_at) FROM checks
                               WHERE monitor_id = m.id), 0)
@@ -239,27 +235,31 @@ def list_checks(monitor_id: int, limit: int) -> list[dict]:
         return [{**dict(row), "is_up": bool(row["is_up"])} for row in rows]
 
 
-def list_monitor_names(owner_id: str | None) -> list[dict]:
+def list_monitor_ids(owner_id: str | None) -> list[int]:
+    """The ids of the monitors a visitor may see, in rising order."""
     with connect() as conn:
         rows = conn.execute(
-            f"SELECT id, name FROM monitors WHERE {VISIBLE}"
-            " ORDER BY main_position IS NULL, main_position, id",
-            (owner_id,),
+            f"SELECT id FROM monitors WHERE {VISIBLE} ORDER BY id", (owner_id,)
         ).fetchall()
-        return [dict(row) for row in rows]
+        return [row["id"] for row in rows]
 
 
-def checks_since(start: float, owner_id: str | None) -> list[tuple]:
-    """Checks a visitor may see after a moment, oldest first, as rows for NumPy."""
+def checks_since(start: float, monitor_ids: list[int], read_all: bool) -> np.ndarray:
+    """Checks of some monitors after a moment, as a NumPy table.
+
+    For a long period, reading the whole table (read_all) is faster than looking
+    up each row through the index.
+    """
     with connect() as conn:
         conn.row_factory = None  # plain tuples: faster for many rows
-        return conn.execute(
-            "SELECT monitor_id, checked_at, is_up, response_ms FROM checks"
-            " WHERE checked_at >= ?"
-            f" AND monitor_id IN (SELECT id FROM monitors WHERE {VISIBLE})"
-            " ORDER BY checked_at",
-            (start, owner_id),
-        ).fetchall()
+        rows = conn.execute(
+            "SELECT monitor_id, checked_at, is_up, IFNULL(response_ms, 0)"
+            f" FROM checks {'NOT INDEXED' if read_all else ''}"
+            " WHERE checked_at >= ? AND monitor_id IN (SELECT value FROM json_each(?))",
+            (start, json.dumps(monitor_ids)),
+        )
+        # fromiter fills the array row by row, without a big list in between.
+        return np.fromiter(rows, dtype=CHECK_ROW)
 
 
 def delete_old_checks(days: int) -> None:
