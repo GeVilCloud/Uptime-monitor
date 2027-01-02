@@ -156,6 +156,10 @@ can read the database file sees every website. The server also requests any URL 
 addresses on your private network. Keep it on your own machine, as the commands
 above do, and add authentication and HTTPS before exposing it to the internet.
 
+## AI Disclosure
+
+Clode Opus 5.5 was used to verify the integrity and usability of the backend; V0 mini was used to edit the frontend and find the weak spots.
+
 ## Contributors
 
 | Name | GitHub | Part |
